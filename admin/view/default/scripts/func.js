@@ -19,6 +19,31 @@ function reset_cron() {
 		}
 	});
 }
+function sync_quota() {
+	if (confirm("确定把所有网站设置的空间大小同步到系统磁盘配额吗?\n空间为0的网站会清除限制。迁移服务器后请先初始化磁盘配额再执行。") === false) {
+		return;
+	}
+	var dlog = art.dialog({id:'id22', icon: 'face-smile',left:'50%',top:'20%',background:'#FF6347'});
+	ddlog = dlog;
+	dlog.content('正在同步，网站较多时需要一些时间...');
+	$.ajax({
+		type : 'post',
+		url : '?c=nodes&a=syncQuota',
+		dataType : 'json',
+		success : function(ret) {
+			dlog.content(ret['msg'] ? ret['msg'] : "同步失败");
+			// 有失败时保留弹窗，便于查看失败原因
+			if (ret['code'] == 200) {
+				setTimeout(function(){
+					dlog.close();
+				},3000);
+			}
+		},
+		error : function() {
+			dlog.content("同步失败,请求超时或返回错误");
+		}
+	});
+}
 function del_cache()
 {
 	//close_piao('msg');

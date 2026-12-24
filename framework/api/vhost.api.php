@@ -285,6 +285,87 @@ class VhostAPI extends API
 		return $ret;
 	}
 
+	/**
+	 * 把面板中记录的网站空间大小(web_quota，单位MB)写入系统磁盘配额。
+	 * 系统配额按 uid 记在文件系统上，迁移服务器后会丢失，用它重新下发；
+	 * web_quota 为 0 时清除该 uid 的限制(不限空间)。
+	 * 只调用 vhost.whm:set_quota，不会像 resync 那样重设目录属主或结束进程。
+	 * @param array|string $vhost 网站记录或网站名
+	 * @param Whm $whm 批量调用时复用的连接
+	 * @return true|string 成功返回 true，失败返回错误信息
+	 */
+	public function syncQuota($vhost, $whm = null)
+	{
+		if (!is_array($vhost)) {
+			$vhost = daocall('vhost', 'getVhost', array($vhost));
+		}
+
+		if (!$vhost || $vhost['name'] === '') {
+			return '网站不存在';
+		}
+
+		if ($whm === null) {
+			$whm = apicall('nodes', 'makeWhm', array('localhost'));
+		}
+
+		if (!$whm) {
+			return '无法连接 kangle 管理接口';
+		}
+
+		$whmCall = new WhmCall('vhost.whm', 'set_quota');
+		$whmCall->addParam('vh', $vhost['name']);
+		$whmCall->addParam('quota_limit', max(0, intval($vhost['web_quota'])));
+		$result = $whm->call($whmCall, 10);
+
+		if (!$result) {
+			return '调用 vhost.whm 失败';
+		}
+
+		// whm 返回非 200 时 call() 仍会返回结果对象，状态行里带有错误原因
+		if ($result->getCode() != 200) {
+			$status = trim((string) $result->status);
+			return $status !== '' ? $status : '未知错误';
+		}
+
+		return true;
+	}
+
+	/**
+	 * 把所有网站的空间大小同步到系统磁盘配额(跳过CDN站点)
+	 * @return array total/success/skip 计数，failed 为 网站名=>错误信息
+	 */
+	public function syncAllQuota()
+	{
+		$ret = array('total' => 0, 'success' => 0, 'skip' => 0, 'failed' => array());
+		$vhs = daocall('vhost', 'listVhost', array());
+
+		if (!is_array($vhs)) {
+			return $ret;
+		}
+
+		$whm = apicall('nodes', 'makeWhm', array('localhost'));
+
+		foreach ($vhs as $vh) {
+			++$ret['total'];
+
+			if ($vh['cdn'] == 1) {
+				++$ret['skip'];
+				continue;
+			}
+
+			$result = $this->syncQuota($vh, $whm);
+
+			if ($result === true) {
+				++$ret['success'];
+			}
+			else {
+				$ret['failed'][$vh['name']] = $result;
+			}
+		}
+
+		return $ret;
+	}
+
 	public function getProduct($name)
 	{
 		return $_SESSION['product_id'][$name];

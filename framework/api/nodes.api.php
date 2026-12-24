@@ -394,22 +394,60 @@ class NodesAPI extends API
 			}
 		}
 
-		if ($init_flag == 1) {
-			$whmCall = new WhmCall('vhost.whm', 'init_node');
-			$whmCall->addParam('dev', $node_cfg['dev']);
-			$whmCall->addParam('prefix', apicall('vhost', 'getPrefix'));
-			$result = $whm->call($whmCall);
-		}
-
-		if ($reboot_flag == 1) {
-		}
-
 		if (!$result) {
 			trigger_error($whmCall->getCallName() . ' ' . $whm->err_msg);
 			return false;
 		}
 
+		if ($init_flag == 1) {
+			$error = $this->initQuota($whm, $node_cfg['dev']);
+
+			if ($error !== true) {
+				setLastError($error);
+				return false;
+			}
+		}
+
 		return true;
+	}
+
+	/**
+	 * 初始化磁盘配额(开启 quota 并写入 fstab)
+	 * whm 返回非 200 时 call() 仍会返回结果对象，必须检查状态码，否则失败会被当成成功
+	 * @return true|string 成功返回 true，失败返回错误信息
+	 */
+	private function initQuota($whm, $dev)
+	{
+		if ($dev == '') {
+			return '初始化磁盘配额失败：未设置磁盘配额分区，请先在服务器设置中选择分区';
+		}
+
+		$whmCall = new WhmCall('vhost.whm', 'init_node');
+		$whmCall->addParam('dev', $dev);
+		$whmCall->addParam('prefix', apicall('vhost', 'getPrefix'));
+		$result = $whm->call($whmCall, 30);
+
+		if (!$result) {
+			return '初始化磁盘配额失败：调用 vhost.whm 失败';
+		}
+
+		if ($result->getCode() == 200) {
+			return true;
+		}
+
+		$status = trim(preg_replace('/^\d+\s*/', '', (string) $result->status));
+		$msg = '初始化磁盘配额失败：' . ($status !== '' ? $status : '未知错误');
+
+		if (stripos($status, 'XFS user quota accounting is not enabled') !== false) {
+			if (stripos($status, ' on /;') !== false) {
+				$msg .= "\n" . 'XFS 根分区只能在挂载时开启配额：请执行 grubby --update-kernel=ALL --args=rootflags=uquota 后重启服务器，再重新初始化磁盘配额。';
+			}
+			else {
+				$msg .= "\n" . 'XFS 分区只能在挂载时开启配额(已写入 /etc/fstab)：请卸载该分区后重新挂载(remount 无效)或重启服务器，再重新初始化磁盘配额。';
+			}
+		}
+
+		return $msg;
 	}
 
 	/**

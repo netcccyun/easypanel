@@ -69,6 +69,9 @@ var use_msg_id;
 						<li><a href='javascript:reset_cron()' target='main'><img
 								src="{{$STATIC}}style/resetcron.png" border="0"
 								title='当计划任务不执行时,可运行' /><br /> <b>重置计划任务</b></a></li>
+						<li><a href='javascript:sync_quota()' target='main'><img
+								src="{{$STATIC}}style/resetcron.png" border="0"
+								title='迁移服务器后磁盘配额失效时,可运行(需先在初始化服务器中初始化磁盘配额)' /><br /> <b>同步磁盘配额</b></a></li>
 					</ul>
 				</td>
 			</tr>

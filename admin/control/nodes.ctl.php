@@ -263,11 +263,16 @@ class NodesControl extends Control
 	 */
 	public function init()
 	{
-		if (apicall('nodes', 'init', array($_REQUEST['name'], $_REQUEST['config_flag'], $_REQUEST['init_flag'], $_REQUEST['reboot_flag']))) {
-			if ($_REQUEST['reboot_flag'] == 1) {
-				$msg = '<img src=\'?t=' . time() . '&c=nodes&a=reboot&name=' . $_REQUEST['name'] . '\' border=0 width=1 height=1/>';
-			}
+		unset($GLOBALS['last_error']);
+		$ok = apicall('nodes', 'init', array($_REQUEST['name'], $_REQUEST['config_flag'], $_REQUEST['init_flag'], $_REQUEST['reboot_flag']));
+		$msg = '';
 
+		// 磁盘配额初始化在更新配置之后执行，即使它失败也要按勾选重启 kangle 让配置生效
+		if ($_REQUEST['reboot_flag'] == 1) {
+			$msg = '<img src=\'?t=' . time() . '&c=nodes&a=reboot&name=' . urlencode($_REQUEST['name']) . '\' border=0 width=1 height=1/>';
+		}
+
+		if ($ok) {
 			if ($_SESSION['setup_wizard'] == 1) {
 				$_SESSION['setup_wizard'] = 0;
 				$this->assign('msg', '设置成功，<a href="?c=product&a=sellForm&product=vhost">点这里现在可以增加网站了</a>.' . $msg);
@@ -277,10 +282,61 @@ class NodesControl extends Control
 			}
 		}
 		else {
-			$this->_tpl->assign('msg', '初始化失败');
+			$error = isset($GLOBALS['last_error']) ? trim($GLOBALS['last_error']) : '';
+			$error = $error !== '' ? $error : '初始化失败';
+			// msg.html 会把内容放进 JS 单引号字符串，需转义单引号并去掉换行
+			$error = str_replace(array("\r\n", "\n", "\r"), '<br>', htmlspecialchars($error, ENT_QUOTES, 'UTF-8'));
+			$this->_tpl->assign('msg', $error . $msg);
 		}
 
 		return $this->fetch('msg.html');
+	}
+
+	/**
+	 * 把所有网站的空间大小同步到系统磁盘配额(迁移服务器后手动执行)
+	 */
+	public function syncQuota()
+	{
+		$json = array('code' => 400);
+
+		if ($_SERVER['REQUEST_METHOD'] != 'POST') {
+			$json['msg'] = '请求方式错误';
+			exit(json_encode($json));
+		}
+
+		@set_time_limit(0);
+		$ret = apicall('vhost', 'syncAllQuota', array());
+		$msg = '同步完成：共 ' . $ret['total'] . ' 个网站，成功 ' . $ret['success'] . ' 个';
+
+		if (0 < $ret['skip']) {
+			$msg .= '，跳过CDN ' . $ret['skip'] . ' 个';
+		}
+
+		$failed = count($ret['failed']);
+
+		if (0 < $failed) {
+			$msg .= '，<b class=red>失败 ' . $failed . ' 个</b><br>请确认已在“初始化服务器”中初始化磁盘配额：';
+			$msg .= '<div style="max-height:300px;overflow:auto;text-align:left;">';
+			$i = 0;
+
+			foreach ($ret['failed'] as $name => $error) {
+				if (50 <= $i++) {
+					$msg .= '……<br>';
+					break;
+				}
+
+				// 结果作为 HTML 显示在弹窗里，需转义
+				$msg .= htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '：' . htmlspecialchars($error, ENT_QUOTES, 'UTF-8') . '<br>';
+			}
+
+			$msg .= '</div>';
+		}
+		else {
+			$json['code'] = 200;
+		}
+
+		$json['msg'] = $msg;
+		exit(json_encode($json));
 	}
 
 	/**
